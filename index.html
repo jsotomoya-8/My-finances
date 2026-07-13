@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111122">
+<title>My Finances</title>
+<link rel="manifest" href="data:application/json;base64,ewogICJuYW1lIjogIk15IEZpbmFuY2VzIiwKICAic2hvcnRfbmFtZSI6ICJGaW5hbmNlcyIsCiAgInN0YXJ0X3VybCI6ICIuIiwKICAiZGlzcGxheSI6ICJzdGFuZGFsb25lIiwKICAiYmFja2dyb3VuZF9jb2xvciI6ICIjMTExMTIyIiwKICAidGhlbWVfY29sb3IiOiAiIzExMTEyMiIsCiAgImljb25zIjogW10KfQ==">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{background:#111122;font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#e2e8f0;overflow-x:hidden}
+  input,select,button{font-family:inherit}
+  ::-webkit-scrollbar{width:4px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#2d2d44;border-radius:4px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+
+const CATEGORIES = [
+  { id:"credit_cards", label:"Credit Cards", icon:"💳", color:"#6366f1" },
+  { id:"housing", label:"Housing", icon:"🏠", color:"#0891b2" },
+  { id:"medical", label:"Medical / Insurance", icon:"🏥", color:"#ec4899" },
+  { id:"groceries", label:"Groceries", icon:"🛒", color:"#16a34a" },
+  { id:"pets", label:"Pets", icon:"🐕", color:"#d97706" },
+  { id:"savings", label:"Savings", icon:"🏦", color:"#7c3aed" },
+  { id:"utilities", label:"Utilities", icon:"⚡", color:"#dc2626" },
+  { id:"transport", label:"Transport", icon:"🚗", color:"#475569" },
+  { id:"subscriptions", label:"Subscriptions", icon:"📱", color:"#0d9488" },
+  { id:"other", label:"Other", icon:"📌", color:"#64748b" },
+];
+
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+const DEFAULT_BILLS = [
+  { id:"seed-1", name:"Mortgage / Rent", amount:0, category:"housing", dueDay:1, nextDue:"", active:true },
+  { id:"seed-2", name:"Medical Plan", amount:0, category:"medical", dueDay:1, nextDue:"", active:true },
+  { id:"seed-3", name:"Visa", amount:0, category:"credit_cards", dueDay:15, nextDue:"", active:true },
+  { id:"seed-4", name:"Mastercard", amount:0, category:"credit_cards", dueDay:20, nextDue:"", active:true },
+  { id:"seed-5", name:"Electric (LUMA)", amount:0, category:"utilities", dueDay:10, nextDue:"", active:true },
+  { id:"seed-6", name:"Water (AAA)", amount:0, category:"utilities", dueDay:12, nextDue:"", active:true },
+  { id:"seed-7", name:"Internet", amount:0, category:"utilities", dueDay:5, nextDue:"", active:true },
+  { id:"seed-8", name:"Car Insurance", amount:0, category:"other", dueDay:1, nextDue:"", active:true },
+];
+
+function fmt(n) {
+  return "$" + Number(n||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+function todayStr() { return new Date().toISOString().split("T")[0]; }
+function curMonth() { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`; }
+function daysUntil(ds) {
+  if(!ds) return Infinity;
+  const now=new Date(); now.setHours(0,0,0,0);
+  return Math.ceil((new Date(ds+"T00:00:00")-now)/86400000);
+}
+function calcNextDue(day) {
+  const now=new Date();
+  let m=now.getMonth(), y=now.getFullYear();
+  if(now.getDate()>day){m++;if(m>11){m=0;y++;}}
+  return `${y}-${String(m+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+}
+function seedBills() {
+  return DEFAULT_BILLS.map(b=>({...b,nextDue:calcNextDue(b.dueDay)}));
+}
+
+// localStorage helpers
+function load(key, fb) {
+  try { const v=localStorage.getItem(key); return v ? JSON.parse(v) : fb; }
+  catch { return fb; }
+}
+function save(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); } catch(e) { console.error(e); }
+}
+
+// ─── UI Primitives ───
+function Modal({open,onClose,title,children}) {
+  if(!open) return null;
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.55)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:999,padding:16}} onClick={onClose}>
+      <div onClick={e=>e.stopPropagation()} style={{background:"#1a1a2e",borderRadius:14,padding:24,width:"100%",maxWidth:440,maxHeight:"85vh",overflow:"auto",border:"1px solid #2d2d44"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}>
+          <h3 style={{margin:0,color:"#e2e8f0",fontSize:17,fontWeight:700}}>{title}</h3>
+          <button onClick={onClose} style={{background:"none",border:"none",color:"#64748b",fontSize:20,cursor:"pointer",padding:4}}>✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Field({label,...props}) {
+  return (
+    <div style={{marginBottom:14}}>
+      <label style={{display:"block",color:"#94a3b8",fontSize:11,marginBottom:4,fontWeight:700,textTransform:"uppercase",letterSpacing:.5}}>{label}</label>
+      <input {...props} style={{width:"100%",padding:"10px 12px",background:"#252540",border:"1px solid #3a3a55",borderRadius:8,color:"#e2e8f0",fontSize:16,boxSizing:"border-box",outline:"none",...(props.style||{})}} />
+    </div>
+  );
+}
+
+function Sel({label,options,...props}) {
+  return (
+    <div style={{marginBottom:14}}>
+      <label style={{display:"block",color:"#94a3b8",fontSize:11,marginBottom:4,fontWeight:700,textTransform:"uppercase",letterSpacing:.5}}>{label}</label>
+      <select {...props} style={{width:"100%",padding:"10px 12px",background:"#252540",border:"1px solid #3a3a55",borderRadius:8,color:"#e2e8f0",fontSize:16,boxSizing:"border-box"}}>
+        {options.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function Btn({children,variant="primary",...props}) {
+  const s={primary:{background:"#6366f1",color:"#fff"},danger:{background:"#dc2626",color:"#fff"},ghost:{background:"transparent",color:"#94a3b8",border:"1px solid #3a3a55"}};
+  return <button {...props} style={{padding:"12px 18px",border:"none",borderRadius:8,fontSize:15,fontWeight:600,cursor:"pointer",...s[variant],...(props.style||{})}}>{children}</button>;
+}
+
+function EditCell({value,onChange,type="text",width=80}) {
+  const [editing,setEditing]=useState(false);
+  const [tmp,setTmp]=useState(value);
+  if(editing) {
+    return (
+      <input autoFocus type={type} value={tmp}
+        onChange={e=>setTmp(e.target.value)}
+        onBlur={()=>{onChange(type==="number"?Number(tmp):tmp);setEditing(false);}}
+        onKeyDown={e=>{if(e.key==="Enter")e.target.blur();if(e.key==="Escape")setEditing(false);}}
+        style={{width,padding:"4px 8px",background:"#252540",border:"1px solid #6366f1",borderRadius:6,color:"#e2e8f0",fontSize:14,textAlign:type==="number"?"right":"left",outline:"none"}}
+      />
+    );
+  }
+  return (
+    <span onClick={()=>{setTmp(value);setEditing(true);}}
+      style={{cursor:"pointer",borderBottom:"1px dashed #4a4a66",paddingBottom:1}}
+      title="Tap to edit">
+      {type==="number"?fmt(value):value}
+    </span>
+  );
+}
+
+function Section({title,empty,emptyMsg,children}) {
+  return (
+    <div style={{marginBottom:20}}>
+      <h4 style={{margin:"0 0 10px",fontSize:14,color:"#94a3b8",fontWeight:600}}>{title}</h4>
+      {empty ? <Empty>{emptyMsg}</Empty> : children}
+    </div>
+  );
+}
+function Row({children,accent}) {
+  return (
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"12px 14px",background:"#1a1a2e",borderRadius:10,marginBottom:6,borderLeft:accent?`3px solid ${accent}`:"none",border:accent?undefined:"1px solid #2d2d44"}}>
+      {children}
+    </div>
+  );
+}
+function Empty({children}) {
+  return <div style={{color:"#475569",fontSize:13,padding:"16px 0",textAlign:"center"}}>{children}</div>;
+}
+
+// ════════════════════════
+// MAIN APP
+// ════════════════════════
+function FinanceApp() {
+  const [tab,setTab]=useState("overview");
+  const [bills,setBills]=useState(()=>{
+    const b=load("fin-bills",null);
+    if(b===null){ const seeded=seedBills(); save("fin-bills",seeded); return seeded; }
+    return b;
+  });
+  const [expenses,setExpenses]=useState(()=>load("fin-expenses",[]));
+  const [savings,setSavings]=useState(()=>load("fin-savings",{goal:0,current:0}));
+  const [income,setIncome]=useState(()=>load("fin-income",{monthly:0}));
+  const [showAddBill,setShowAddBill]=useState(false);
+  const [showAddExpense,setShowAddExpense]=useState(false);
+  const [showSettings,setShowSettings]=useState(false);
+  const [filterMonth,setFilterMonth]=useState(curMonth());
+  const [firstRun]=useState(()=>load("fin-bills",null)===null);
+
+  const persist=(key,setter)=>(fn)=>{
+    setter(prev=>{const next=typeof fn==="function"?fn(prev):fn; save(key,next); return next;});
+  };
+  const updateBills=useCallback(persist("fin-bills",setBills),[]);
+  const updateExpenses=useCallback(persist("fin-expenses",setExpenses),[]);
+  const updateSavings=useCallback((v)=>{setSavings(v);save("fin-savings",v);},[]);
+  const updateIncome=useCallback((v)=>{setIncome(v);save("fin-income",v);},[]);
+
+  const editBillField=(id,field,value)=>{
+    updateBills(prev=>prev.map(b=>{
+      if(b.id!==id)return b;
+      const updated={...b,[field]:value};
+      if(field==="dueDay")updated.nextDue=calcNextDue(value);
+      return updated;
+    }));
+  };
+
+  const activeBills=bills.filter(b=>b.active);
+  const monthExp=expenses.filter(e=>e.date?.startsWith(filterMonth));
+  const totalMonthExp=monthExp.reduce((s,e)=>s+Number(e.amount),0);
+  const totalBills=activeBills.reduce((s,b)=>s+Number(b.amount),0);
+  const remaining=income.monthly-totalBills-totalMonthExp-savings.goal;
+
+  const upcoming=[...activeBills].filter(b=>{
+    const d=daysUntil(b.nextDue);
+    return d>=0&&d<=15;
+  }).sort((a,b)=>daysUntil(a.nextDue)-daysUntil(b.nextDue));
+
+  const byCategory=CATEGORIES.map(cat=>{
+    const total=monthExp.filter(e=>e.category===cat.id).reduce((s,e)=>s+Number(e.amount),0);
+    return {...cat,total};
+  }).filter(c=>c.total>0).sort((a,b)=>b.total-a.total);
+
+  return (
+    <div style={{minHeight:"100vh",background:"#111122",color:"#e2e8f0",paddingBottom:"env(safe-area-inset-bottom)"}}>
+      {/* Header */}
+      <div style={{background:"linear-gradient(135deg,#1a1a2e,#252548)",padding:"calc(env(safe-area-inset-top,12px) + 12px) 20px 14px",borderBottom:"1px solid #2d2d44"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",maxWidth:620,margin:"0 auto"}}>
+          <div>
+            <div style={{fontSize:11,color:"#818cf8",fontWeight:800,letterSpacing:1.5,textTransform:"uppercase"}}>My Finances</div>
+            <div style={{fontSize:20,fontWeight:700,marginTop:2}}>Monthly Dashboard</div>
+          </div>
+          <button onClick={()=>setShowSettings(true)} style={{background:"#252540",border:"1px solid #3a3a55",borderRadius:10,padding:"8px 14px",color:"#94a3b8",cursor:"pointer",fontSize:16}}>⚙️</button>
+        </div>
+      </div>
+
+      {/* Stats */}
+      <div style={{maxWidth:620,margin:"0 auto",padding:"14px 16px 0"}}>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:14}}>
+          {[
+            {label:"Monthly Income",val:fmt(income.monthly),color:"#22c55e"},
+            {label:"Available",val:fmt(remaining),color:remaining>=0?"#38bdf8":"#f87171"},
+            {label:"Fixed Bills",val:fmt(totalBills),color:"#f59e0b"},
+            {label:"Savings Goal",val:fmt(savings.goal),color:"#a78bfa",bar:savings.goal>0?Math.min(100,(savings.current/savings.goal)*100):0},
+          ].map((c,i)=>(
+            <div key={i} style={{background:"#1a1a2e",borderRadius:10,padding:14,border:"1px solid #2d2d44"}}>
+              <div style={{fontSize:10,color:"#64748b",fontWeight:700,textTransform:"uppercase",letterSpacing:.5}}>{c.label}</div>
+              <div style={{fontSize:20,fontWeight:700,color:c.color,marginTop:3}}>{c.val}</div>
+              {c.bar!==undefined&&c.bar>0&&(
+                <div style={{marginTop:5,background:"#252540",borderRadius:4,height:5}}>
+                  <div style={{height:"100%",borderRadius:4,background:"#7c3aed",width:`${c.bar}%`}} />
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div style={{maxWidth:620,margin:"0 auto",padding:"0 16px"}}>
+        <div style={{display:"flex",gap:3,background:"#1a1a2e",borderRadius:10,padding:3,marginBottom:14}}>
+          {[{id:"overview",label:"Overview"},{id:"bills",label:"Bills"},{id:"expenses",label:"Expenses"}].map(t=>(
+            <button key={t.id} onClick={()=>setTab(t.id)}
+              style={{flex:1,padding:"10px 0",border:"none",borderRadius:8,fontSize:13,fontWeight:600,cursor:"pointer",
+                background:tab===t.id?"#6366f1":"transparent",color:tab===t.id?"#fff":"#64748b"}}>{t.label}</button>
+          ))}
+        </div>
+
+        {/* ═══ OVERVIEW ═══ */}
+        {tab==="overview"&&(
+          <div>
+            <Section title="📅 Upcoming Payments" empty={upcoming.length===0} emptyMsg="No payments due in the next 15 days.">
+              {upcoming.map(b=>{
+                const d=daysUntil(b.nextDue);
+                const cat=CATEGORIES.find(c=>c.id===b.category);
+                return (
+                  <Row key={b.id} accent={d<=3?"#f87171":d<=7?"#f59e0b":"#4ade80"}>
+                    <div style={{display:"flex",alignItems:"center",gap:10,flex:1}}>
+                      <span style={{fontSize:20}}>{cat?.icon}</span>
+                      <div>
+                        <div style={{fontWeight:600,fontSize:14}}>{b.name}</div>
+                        <div style={{fontSize:11,color:"#94a3b8"}}>
+                          {d===0?"Today!":d===1?"Tomorrow":`In ${d} days`} · Due {b.nextDue}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{fontWeight:700,fontSize:15,color:"#f59e0b"}}>{fmt(b.amount)}</div>
+                  </Row>
+                );
+              })}
+            </Section>
+
+            <Section title={`📊 Spending — ${MONTHS[Number(filterMonth.split("-")[1])-1]} ${filterMonth.split("-")[0]}`} empty={byCategory.length===0} emptyMsg="No expenses logged this month.">
+              {byCategory.map(cat=>(
+                <div key={cat.id} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 14px",background:"#1a1a2e",borderRadius:10,marginBottom:5}}>
+                  <span style={{fontSize:17}}>{cat.icon}</span>
+                  <div style={{flex:1}}>
+                    <div style={{display:"flex",justifyContent:"space-between",fontSize:13}}>
+                      <span style={{fontWeight:600}}>{cat.label}</span>
+                      <span style={{fontWeight:700}}>{fmt(cat.total)}</span>
+                    </div>
+                    <div style={{marginTop:4,background:"#252540",borderRadius:3,height:4}}>
+                      <div style={{height:"100%",borderRadius:3,background:cat.color,width:`${Math.min(100,(cat.total/(totalMonthExp||1))*100)}%`}} />
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {totalMonthExp>0&&<div style={{textAlign:"right",fontSize:14,fontWeight:700,color:"#f59e0b",marginTop:6}}>Total: {fmt(totalMonthExp)}</div>}
+            </Section>
+          </div>
+        )}
+
+        {/* ═══ BILLS ═══ */}
+        {tab==="bills"&&(
+          <div>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+              <h4 style={{margin:0,fontSize:14,color:"#94a3b8",fontWeight:600}}>Recurring Bills</h4>
+              <Btn onClick={()=>setShowAddBill(true)} style={{fontSize:12,padding:"8px 14px"}}>+ Add Bill</Btn>
+            </div>
+            <div style={{fontSize:11,color:"#64748b",marginBottom:8}}>Tap any <span style={{borderBottom:"1px dashed #4a4a66"}}>underlined value</span> to edit directly.</div>
+
+            {bills.length===0&&<Empty>No bills yet. Tap "+ Add Bill" to start.</Empty>}
+            {bills.map(b=>{
+              const cat=CATEGORIES.find(c=>c.id===b.category);
+              const d=daysUntil(b.nextDue);
+              return (
+                <div key={b.id} style={{padding:14,background:b.active?"#1a1a2e":"#151525",borderRadius:10,marginBottom:8,border:"1px solid #2d2d44",opacity:b.active?1:.5}}>
+                  <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:8}}>
+                    <div style={{display:"flex",alignItems:"flex-start",gap:10,flex:1,minWidth:0}}>
+                      <span style={{fontSize:22,marginTop:2}}>{cat?.icon||"📌"}</span>
+                      <div style={{minWidth:0,flex:1}}>
+                        <div style={{fontWeight:700,fontSize:14,marginBottom:4}}>
+                          <EditCell value={b.name} onChange={v=>editBillField(b.id,"name",v)} width={160} />
+                        </div>
+                        <div style={{display:"flex",flexWrap:"wrap",gap:8,alignItems:"center",fontSize:13}}>
+                          <span style={{color:"#94a3b8",fontSize:12}}>Amt:</span>
+                          <EditCell value={b.amount} type="number" onChange={v=>editBillField(b.id,"amount",v)} width={90} />
+                          <span style={{color:"#94a3b8",fontSize:12}}>Day:</span>
+                          <EditCell value={b.dueDay} type="number" onChange={v=>editBillField(b.id,"dueDay",Math.max(1,Math.min(31,v)))} width={50} />
+                        </div>
+                        <div style={{marginTop:4,fontSize:11,color:"#64748b"}}>
+                          Cat:&nbsp;
+                          <select value={b.category} onChange={e=>editBillField(b.id,"category",e.target.value)}
+                            style={{background:"transparent",border:"none",color:"#818cf8",fontSize:11,cursor:"pointer",outline:"none"}}>
+                            {CATEGORIES.map(c=><option key={c.id} value={c.id}>{c.icon} {c.label}</option>)}
+                          </select>
+                          {b.nextDue&&<span style={{marginLeft:8}}>Next: {b.nextDue} {d>=0&&d<=7&&<span style={{color:"#f87171"}}>({d===0?"Today!":d+"d"})</span>}</span>}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{display:"flex",gap:6,flexShrink:0}}>
+                      <button onClick={()=>editBillField(b.id,"active",!b.active)}
+                        style={{background:"none",border:"none",cursor:"pointer",fontSize:18}}>{b.active?"✅":"⏸️"}</button>
+                      <button onClick={()=>{if(confirm(`Delete "${b.name}"?`))updateBills(p=>p.filter(x=>x.id!==b.id));}}
+                        style={{background:"none",border:"none",color:"#94a3b8",cursor:"pointer",fontSize:18}}>🗑</button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {activeBills.length>0&&(
+              <div style={{textAlign:"right",padding:"6px 0",fontWeight:700,color:"#f59e0b",fontSize:14}}>
+                Monthly Total: {fmt(totalBills)}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ═══ EXPENSES ═══ */}
+        {tab==="expenses"&&(
+          <div>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+              <div style={{display:"flex",alignItems:"center",gap:8}}>
+                <h4 style={{margin:0,fontSize:14,color:"#94a3b8",fontWeight:600}}>Expenses</h4>
+                <input type="month" value={filterMonth} onChange={e=>setFilterMonth(e.target.value)}
+                  style={{background:"#252540",border:"1px solid #3a3a55",borderRadius:6,color:"#e2e8f0",padding:"4px 8px",fontSize:12}} />
+              </div>
+              <Btn onClick={()=>setShowAddExpense(true)} style={{fontSize:12,padding:"8px 14px"}}>+ Expense</Btn>
+            </div>
+            {monthExp.length===0&&<Empty>No expenses this month.</Empty>}
+            {[...monthExp].sort((a,b)=>b.date.localeCompare(a.date)).map(e=>{
+              const cat=CATEGORIES.find(c=>c.id===e.category);
+              return (
+                <Row key={e.id}>
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <span style={{fontSize:17}}>{cat?.icon||"📌"}</span>
+                    <div>
+                      <div style={{fontWeight:600,fontSize:13}}>{e.description||cat?.label}</div>
+                      <div style={{fontSize:11,color:"#64748b"}}>{e.date} · {cat?.label}</div>
+                    </div>
+                  </div>
+                  <div style={{display:"flex",alignItems:"center",gap:8}}>
+                    <span style={{fontWeight:700,fontSize:14,color:"#f87171"}}>-{fmt(e.amount)}</span>
+                    <button onClick={()=>{if(confirm("Delete?"))updateExpenses(p=>p.filter(x=>x.id!==e.id));}}
+                      style={{background:"none",border:"none",color:"#64748b",cursor:"pointer",fontSize:14}}>🗑</button>
+                  </div>
+                </Row>
+              );
+            })}
+            {totalMonthExp>0&&<div style={{textAlign:"right",padding:"6px 0",fontWeight:700,color:"#f87171",fontSize:14}}>Month Total: {fmt(totalMonthExp)}</div>}
+          </div>
+        )}
+
+        <div style={{height:60}} />
+      </div>
+
+      {/* ── Modals ── */}
+      <Modal open={showAddBill} onClose={()=>setShowAddBill(false)} title="Add Recurring Bill">
+        <BillForm onSave={(bill)=>{
+          updateBills(p=>[...p,{...bill,id:Date.now().toString(),active:true,nextDue:calcNextDue(bill.dueDay)}]);
+          setShowAddBill(false);
+        }} />
+      </Modal>
+
+      <Modal open={showAddExpense} onClose={()=>setShowAddExpense(false)} title="Log Expense">
+        <ExpenseForm onSave={(exp)=>{
+          updateExpenses(p=>[...p,{...exp,id:Date.now().toString()}]);
+          setShowAddExpense(false);
+        }} />
+      </Modal>
+
+      <Modal open={showSettings} onClose={()=>setShowSettings(false)} title="Settings">
+        <Field label="Monthly Income ($)" type="number" inputMode="decimal" value={income.monthly}
+          onChange={e=>updateIncome({...income,monthly:Number(e.target.value)})} />
+        <Field label="Monthly Savings Goal ($)" type="number" inputMode="decimal" value={savings.goal}
+          onChange={e=>updateSavings({...savings,goal:Number(e.target.value)})} />
+        <Field label="Savings Balance ($)" type="number" inputMode="decimal" value={savings.current}
+          onChange={e=>updateSavings({...savings,current:Number(e.target.value)})} />
+        <div style={{borderTop:"1px solid #2d2d44",marginTop:16,paddingTop:16}}>
+          <Btn variant="ghost" onClick={()=>{
+            if(confirm("Reset bills to defaults? Custom bills will be lost.")){
+              const seeded=seedBills(); updateBills(()=>seeded);
+            }
+          }} style={{width:"100%",marginBottom:8}}>Reset Bills to Defaults</Btn>
+          <Btn variant="danger" onClick={()=>{
+            if(confirm("Delete ALL data? Cannot be undone.")){
+              updateBills(()=>[]); updateExpenses(()=>[]); updateSavings({goal:0,current:0}); updateIncome({monthly:0});
+              localStorage.clear();
+            }
+          }} style={{width:"100%"}}>Delete All Data</Btn>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function BillForm({onSave}) {
+  const [name,setName]=useState("");
+  const [amount,setAmount]=useState("");
+  const [category,setCategory]=useState("other");
+  const [dueDay,setDueDay]=useState(1);
+  return (
+    <div>
+      <Field label="Name" value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Phone, Gym, Netflix..." />
+      <Field label="Amount ($)" type="number" inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} />
+      <Sel label="Category" value={category} onChange={e=>setCategory(e.target.value)}
+        options={CATEGORIES.map(c=>({value:c.id,label:`${c.icon} ${c.label}`}))} />
+      <Field label="Due Day (1–31)" type="number" inputMode="numeric" min={1} max={31} value={dueDay} onChange={e=>setDueDay(Number(e.target.value))} />
+      <Btn onClick={()=>{
+        if(!name||!amount) return alert("Name and amount required.");
+        onSave({name,amount:Number(amount),category,dueDay});
+      }} style={{width:"100%",marginTop:8}}>Save</Btn>
+    </div>
+  );
+}
+
+function ExpenseForm({onSave}) {
+  const [desc,setDesc]=useState("");
+  const [amount,setAmount]=useState("");
+  const [category,setCategory]=useState("groceries");
+  const [date,setDate]=useState(todayStr());
+  return (
+    <div>
+      <Field label="Description" value={desc} onChange={e=>setDesc(e.target.value)} placeholder="e.g. Walmart, Vet visit..." />
+      <Field label="Amount ($)" type="number" inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} />
+      <Sel label="Category" value={category} onChange={e=>setCategory(e.target.value)}
+        options={CATEGORIES.map(c=>({value:c.id,label:`${c.icon} ${c.label}`}))} />
+      <Field label="Date" type="date" value={date} onChange={e=>setDate(e.target.value)} />
+      <Btn onClick={()=>{
+        if(!amount) return alert("Enter an amount.");
+        onSave({description:desc,amount:Number(amount),category,date});
+      }} style={{width:"100%",marginTop:8}}>Log Expense</Btn>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<FinanceApp />);
+</script>
+</body>
+</html>
